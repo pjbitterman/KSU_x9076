@@ -1,0 +1,154 @@
+---
+title: "Lab 8: Segment the Bay, Three Ways"
+format:
+  pdf:
+    documentclass: article
+  html:
+    embed-resources: true
+---
+
+## Overview
+
+This is Part 2's closing lab and the course's last take-home assignment. 
+
+In class, we clustered Cuyahoga County census tracts with k-means and discussed different values k. This lab runs that pipeline on a different kind of data: not where people live, but what a monitoring station's 2025 measurements look like. You will then repeat the task with two other methods. The lab ends with the three segmentations side by side and your judgment about which one you would hand to an analyst.
+
+***The order matters!*** Part B (your own implementation) comes before Part C (Gemini's). Part C is the one place in this lab where the course AI policy expressly permits generated code, and it requires the policy's AI-use statement. Everywhere else in this lab the default rule applies.
+
+You have two files you have used before:
+
+- `cbw_stations.geojson`: 166 tidal water-quality monitoring stations (points), with `station_id`, `latitude`, `longitude`, `station_type`, `tidal_status`, `state`, `waterbody`, `cbw_segment`, `min_year`, `max_year`.
+- `cbw_tidal_wq_2025.csv`: 8,923 real 2025 readings (`station_id`, `date`, `parameter`, `value`, `unit`, `layer`, `sample_depth_m`) for two parameters: `TN` (total nitrogen, discrete lab samples) and `WTEMP` (water temperature, mostly continuous sensor readings). Only **86 of the 166** stations have rows in this extract. The other 80 are real stations with no TN or WTEMP rows in this one-year, two-parameter pull. You will cluster on the 86.
+
+`cbw_counties.geojson` is available if you want county outlines as context on a map. It is not required.
+
+Download the template notebook, `lab08_template.ipynb`, before you start. It has one markdown header and one seeded cell per numbered step below.
+
+---
+
+## Setup: the standard Colab cell
+
+The same base cell every Part 2 notebook opens with, plus the mapping libraries. scikit-learn is preinstalled in Colab.
+
+```python
+# Run this cell first (takes ~1 minute). Colab already includes geopandas.
+%pip install -q libpysal esda splot mapclassify contextily
+%pip install -q folium leafmap
+```
+
+**Data:** both files load by URL with the usual `DATA_BASE_P2` pattern.
+
+```python
+DATA_BASE_P2 = "https://raw.githubusercontent.com/pjbitterman/KSU_x9076/main/data/part2"
+
+# Local path fallback (uncomment if running outside Colab without internet access):
+# DATA_BASE_P2 = "../data/part2"
+
+import geopandas as gpd
+import pandas as pd
+import numpy as np
+
+stations = gpd.read_file(f"{DATA_BASE_P2}/cbw_stations.geojson")
+wq = pd.read_csv(f"{DATA_BASE_P2}/cbw_tidal_wq_2025.csv")
+```
+
+---
+
+## Part A: K-means segmentation (22 points)
+
+Apply the clustering "pipeline" on station profiles.
+
+1. **Build the feature table.** One row per measured station. Compute the mean and the standard deviation of `TN` and of `WTEMP` for each station (`mean_TN`, `std_TN`, `mean_WTEMP`, `std_WTEMP`), however many rows, dates, and layers each station has. In the same table, keep the number of readings behind each statistic (`count_TN`, `count_WTEMP`). The counts are **not** clustering features; you will need them in step 6. Print the shape and confirm there are 86 rows and no missing values in the four features.
+
+2. **Standardize.** Put the four feature names in a list named `FEATURES`, near the top of the section, and fit a `StandardScaler` on them. Print the standardized means and standard deviations as a check (near zero and near one).
+
+3. **Diagnostics.** For k from 2 to 7, fit `KMeans(n_clusters=k, random_state=42, n_init=10)` and record inertia and the silhouette score. Print them as a table and plot both.
+
+4. **Choose k and fit.** Set `K_MEANS = ...` as a named variable, with two or three sentences in the markdown cell below it on why, grounded in the table from step 3. Fit the final model and attach the labels to the feature table as `kmeans_label`. Print the cluster sizes.
+
+5. **Profile the clusters.** A transposed profile table in original units (the mean of each feature by cluster, features as rows), as we did in class. In the markdown cell, say in one sentence per cluster what distinguishes it.
+
+6. **Check.** For each cluster, report the mean `count_TN` and `count_WTEMP` of its member stations. Then answer, in two or three sentences: does any cluster's distinguishing feature look like a property of the water, or like a property of how many readings its stations have in this extract? A standard deviation computed from five readings and one computed from a hundred are not the same kind of number.
+
+---
+
+## Part B: A second method, by hand (18 points)
+
+Pick **one** of the three methods below and implement it yourself on the same standardized features. Use the scikit-learn user guide and the course notebooks. Do not use Gemini or any other AI tool for this part (that is Part C).
+
+| Method | scikit-learn class | What you must choose | Where to start |
+|---|---|---|---|
+| Hierarchical (agglomerative) clustering | `sklearn.cluster.AgglomerativeClustering` | `n_clusters` and `linkage` (`ward`, `complete`, `average`, `single`) | [User guide 2.3.6](https://scikit-learn.org/stable/modules/clustering.html#hierarchical-clustering); `scipy.cluster.hierarchy.dendrogram` for the tree |
+| DBSCAN | `sklearn.cluster.DBSCAN` | `eps` and `min_samples`; no k. Points the method cannot place get label `-1` (noise) | [User guide 2.3.7](https://scikit-learn.org/stable/modules/clustering.html#dbscan) |
+| Gaussian mixture model | `sklearn.mixture.GaussianMixture` | `n_components` (and `random_state`); BIC is the usual way to choose | [User guide 2.1](https://scikit-learn.org/stable/modules/mixture.html) |
+
+1. **State the method and its parameters.** Name the method in the markdown cell. Set every parameter you had to choose as a named variable near the top of the section (for example `LINKAGE` and `N_CLUSTERS`, or `EPS` and `MIN_SAMPLES`, or `N_COMPONENTS`). For each one, write one or two sentences on how you chose it, with evidence from code you ran: a dendrogram, a small grid of values with cluster and noise counts, a BIC curve. "The default" is not a reason.
+
+2. **Fit it.** On the same standardized matrix from Part A. Attach the labels to the feature table as `own_label`. Print the cluster sizes, and for DBSCAN the number of noise points.
+
+3. **Profile the clusters.** The same transposed profile table as Part A step 5.
+
+4. **Compare with k-means.** Print `pd.crosstab(features["kmeans_label"], features["own_label"])` and `sklearn.metrics.adjusted_rand_score` between the two label columns. In two or three sentences: where do the two methods agree, and which stations move? If your method lands on the same clusters as k-means, that is a result to explain, not a problem to hide. Think about what each method is minimizing.
+
+---
+
+## Part C: Gemini's version, reviewed (15 points)
+
+**AI use is expressly permitted in this part, and only in this part.** Turn Colab's AI features on (Settings, AI Assistance).
+
+1. **Write the prompt.** Use best practices as discussed. Foe example, explain what the data are, the name and shape of the standardized matrix, the library and version, the exact output you want (a label array for the 86 stations), and one check the code should run on its own result. Name the method you chose in Part B. Do **not** give Gemini your parameter values; ask it to choose them and say why. Paste the prompt, verbatim, into the markdown cell provided. If you send more than one prompt, record all of them in order.
+
+2. **Paste the code, unchanged.** Into the cell marked for it. Do not edit it, even to fix an error. If it does not run, record the error in the markdown cell below and ask Gemini once for a fix; paste that unchanged too.
+
+3. **Annotate it.** Copy the code into the next cell and add a comment on every line or every small block: what it does, whether it is needed, whether it is correct for these data, and anything you would not have written. Look specifically for: whether it re-scales data that is already standardized; whether it touches `latitude` or `longitude`; whether it sets a `random_state` where the method has one; which defaults it relies on without saying so (`linkage="ward"`, `eps=0.5`, `covariance_type="full"`); whether it handles DBSCAN's `-1` noise label; what its own self-check verifies, if it has one. A paste with three comments is not an annotation.
+
+4. **Run it and compare.** Attach Gemini's labels to the feature table as `gemini_label`. Print the sizes, the crosstab against `own_label`, and the adjusted Rand score between the two. If Gemini chose different parameter values from yours, rerun its code with your values and report that score too, so the difference between "different parameters" and "different implementation" is on the page.
+
+5. **AI-use statement.** The form the course policy requires: which tool, what you asked, what you kept or changed, and why AI was appropriate for this step. Four to six sentences, in the markdown cell provided.
+
+---
+
+## Part D: Three ways on one map, plus write-up (14 points)
+
+1. **Static map.** One figure, three panels: the 86 stations colored by `kmeans_label`, `own_label`, and `gemini_label`. Categorical colors (`tab10` or similar), a title on each panel stating the method and its parameters, a legend, the same extent on all three. County outlines in light grey behind the points are optional. Remember that label numbers are arbitrary: cluster 0 in one panel need not be cluster 0 in another, and the colors will not line up by themselves.
+
+2. **Interactive map.** One `folium` or `leafmap` map of the 86 stations with a popup on each showing `station_id`, `mean_TN`, `mean_WTEMP`, `count_WTEMP`, and all three labels. Export it to a standalone `.html` and submit the file with the notebook, as in Lab 6.
+
+3. **Methods** (150 to 250 words): what you did and why, for a reader who has not seen your code. Your k, your second method and its parameters, the order of operations from the raw readings to three label columns.
+
+4. **Limitations** (150 to 250 words): at least two concrete limitations grounded in what you found. Real starting points: what the Part A honesty check showed about reading counts; the 86-of-166 coverage of a one-year, two-parameter extract; a parameter you had to choose without a single right answer; what a 4-feature profile leaves out.
+
+5. **Verdict** (100 to 150 words): which of the three segmentations would you hand to a Bay Program analyst, and why? Ground it in the crosstabs, the adjusted Rand scores, the silhouette values, and the honesty check, not in which one looks nicer. "Gemini's" is an acceptable answer if you can defend it line by line; so is "none of them yet."
+
+---
+
+## Reproducibility and style (6 points)
+
+- The notebook runs top to bottom in a fresh Colab runtime with no manual intervention. Part C's pasted cell must run as pasted; if it cannot, the annotated copy may carry the fix, labeled as yours.
+- Every parameter the analysis depends on (`FEATURES`, `K_MEANS`, your Part B parameters) is a named variable set once, near the top of its section.
+- Every method with a `random_state` sets it in the call.
+- `snake_case` names, f-strings for formatted output, every reported number derived from code in the notebook.
+
+---
+
+## Deliverables and submission
+
+Submit through Canvas:
+
+1. Your completed template notebook (`lab08_template.ipynb`), runnable top to bottom, containing Parts A through D, the verbatim Gemini prompt, the unchanged pasted code, your annotated copy, and the AI-use statement.
+2. Your exported interactive map `.html` file.
+
+Submit code as code, not screenshots of code.
+
+## Point breakdown
+
+| Component | Points |
+|---|---|
+| Part A: K-means segmentation | 22 |
+| Part B: A second method, by hand | 18 |
+| Part C: Gemini's version, reviewed | 15 |
+| Part D: Maps and write-up | 14 |
+| Reproducibility and style | 6 |
+| **Total** | **75** |
+
+Late work follows the course late policy: unless otherwise noted, submissions lose 20% of the possible points per day late.
